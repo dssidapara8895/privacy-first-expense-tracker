@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -21,6 +23,7 @@ st.set_page_config(
 
 st.title("Privacy-First Expense Tracker")
 st.write("Upload, clean, categorize, and analyze spending data locally.")
+
 st.info(
     "Workflow: upload CSV → clean merchant names → categorize expenses → "
     "store locally in SQLite → analyze spending with charts and filters."
@@ -29,6 +32,7 @@ st.info(
 create_transactions_table()
 
 st.sidebar.header("Upload Data")
+
 st.sidebar.info(
     "Privacy note: uploaded files are processed locally and saved only to the local SQLite database."
 )
@@ -44,17 +48,21 @@ if uploaded_file is not None:
         st.sidebar.success("CSV uploaded successfully.")
 
     elif uploaded_file.name.lower().endswith(".pdf"):
-        pdf_path = "data/raw/uploaded_statement.pdf"
+        upload_dir = Path("data/raw")
+        upload_dir.mkdir(parents=True, exist_ok=True)
+
+        pdf_path = upload_dir / "uploaded_statement.pdf"
 
         with open(pdf_path, "wb") as file:
             file.write(uploaded_file.getbuffer())
 
-        df = parse_pdf_statement(pdf_path)
+        df = parse_pdf_statement(str(pdf_path))
         st.sidebar.success("PDF uploaded and parsed successfully.")
 
     else:
         st.error("Unsupported file type.")
         st.stop()
+
 else:
     sample_file_path = "data/sample/sample_transactions.csv"
     df = load_sample_transactions(sample_file_path)
@@ -65,14 +73,23 @@ missing_columns = [column for column in required_columns if column not in df.col
 
 if missing_columns:
     st.error(
-        "Missing required columns: "
-        + ", ".join(missing_columns)
-        + ". Your CSV must include date, merchant, and amount."
+        "No valid transaction rows were found. "
+        "Your file must include transaction-level data with date, merchant, and amount. "
+        "Some statement PDFs only contain summary information and cannot be used for expense tracking."
     )
     st.stop()
 
-df["date"] = pd.to_datetime(df["date"])
-df["amount"] = df["amount"].astype(float)
+df["date"] = pd.to_datetime(df["date"], errors="coerce")
+df["amount"] = pd.to_numeric(df["amount"], errors="coerce")
+
+df = df.dropna(subset=["date", "merchant", "amount"])
+
+if df.empty:
+    st.error(
+        "No valid transactions were found after cleaning. "
+        "Please upload a CSV or PDF statement that contains transaction rows."
+    )
+    st.stop()
 
 df["merchant"] = df["merchant"].apply(normalize_merchant_name)
 df["category"] = df["merchant"].apply(categorize_transaction)
@@ -86,6 +103,7 @@ df["expense_type"] = df["category"].apply(
 df["month"] = df["date"].dt.to_period("M").astype(str)
 
 st.sidebar.header("Filters")
+
 if st.sidebar.button("Reset Filters"):
     st.session_state["category_filter"] = "All"
     st.session_state["expense_type_filter"] = "All"
@@ -96,12 +114,14 @@ selected_category = st.sidebar.selectbox(
     category_options,
     key="category_filter",
 )
+
 expense_type_options = ["All"] + sorted(df["expense_type"].unique().tolist())
 selected_expense_type = st.sidebar.selectbox(
     "Filter by Expense Type",
     expense_type_options,
     key="expense_type_filter",
 )
+
 filtered_df = df.copy()
 
 if selected_category != "All":
@@ -137,6 +157,7 @@ edited_df = st.data_editor(
 )
 
 filtered_df = edited_df
+
 save_transactions(filtered_df)
 st.success("Reviewed transactions saved to local SQLite database.")
 
@@ -254,6 +275,7 @@ st.download_button(
     file_name="cleaned_transactions.csv",
     mime="text/csv",
 )
+
 st.divider()
 
 st.subheader("About This Project")
